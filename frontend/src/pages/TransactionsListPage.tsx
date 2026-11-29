@@ -15,7 +15,7 @@ import {
   rotuloTipo,
   valorComSinal,
 } from '../lib/formato';
-import { ApiError, apiRequest } from '../lib/httpClient';
+import { ApiError, apiBlobRequest, apiRequest } from '../lib/httpClient';
 import { podeEscrever } from '../lib/session';
 import { useTituloPagina } from '../lib/useTituloPagina';
 
@@ -99,6 +99,14 @@ function ehPeriodoPadrao(filtros: Filtros): boolean {
 const COLUNAS = 6;
 
 function montarQueryString(filtros: Filtros, pagina: number): string {
+  const params = montarQueryFiltros(filtros);
+
+  params.set('pagina', String(pagina));
+
+  return params.toString();
+}
+
+function montarQueryFiltros(filtros: Filtros): URLSearchParams {
   const params = new URLSearchParams();
 
   if (filtros.dataInicio) params.set('dataInicio', filtros.dataInicio);
@@ -106,9 +114,7 @@ function montarQueryString(filtros: Filtros, pagina: number): string {
   if (filtros.tipo) params.set('tipo', filtros.tipo);
   if (filtros.categoriaId) params.set('categoriaId', filtros.categoriaId);
   if (filtros.usuarioId) params.set('usuarioId', filtros.usuarioId);
-  params.set('pagina', String(pagina));
-
-  return params.toString();
+  return params;
 }
 
 // No celular os filtros ficam recolhidos e esta frase diz o recorte em uso.
@@ -154,7 +160,9 @@ export function TransactionsListPage() {
   const [categorias, setCategorias] = useState<CategoryOption[]>([]);
   const [responsaveis, setResponsaveis] = useState<ResponsavelOption[]>([]);
   const [erro, setErro] = useState<string | null>(null);
+  const [erroExportacao, setErroExportacao] = useState<string | null>(null);
   const [carregando, setCarregando] = useState(false);
+  const [exportando, setExportando] = useState(false);
   const [filtrosAbertos, setFiltrosAbertos] = useState(false);
 
   useEffect(() => {
@@ -236,6 +244,41 @@ export function TransactionsListPage() {
     setPagina(1);
   }
 
+  async function exportarCsv() {
+    setErroExportacao(null);
+
+    if (!filtros.dataInicio || !filtros.dataFim) {
+      setErroExportacao('Selecione uma data inicial e uma data final para exportar.');
+      return;
+    }
+
+    if (filtros.dataFim < filtros.dataInicio) {
+      setErroExportacao('A data final não pode ser anterior à data inicial.');
+      return;
+    }
+
+    setExportando(true);
+
+    try {
+      const query = montarQueryFiltros(filtros).toString();
+      const arquivo = await apiBlobRequest(`/lancamentos/export.csv?${query}`);
+      const url = URL.createObjectURL(arquivo);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = 'lancamentos.csv';
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+    } catch (error) {
+      setErroExportacao(
+        error instanceof ApiError ? error.message : 'Não foi possível exportar os lançamentos.',
+      );
+    } finally {
+      setExportando(false);
+    }
+  }
+
   const semResultados = Boolean(resultado && resultado.dados.length === 0 && !carregando);
   const mostrarTabela = carregando || Boolean(resultado && resultado.dados.length > 0);
 
@@ -254,6 +297,14 @@ export function TransactionsListPage() {
 
         {escrita && (
           <div className="acoes">
+            <button
+              type="button"
+              data-variante="secundario"
+              onClick={() => void exportarCsv()}
+              disabled={exportando}
+            >
+              {exportando ? 'Exportando...' : 'Exportar CSV'}
+            </button>
             <Link className="acao" to="/lancamentos/entrada">
               Registrar entrada
             </Link>
@@ -360,6 +411,7 @@ export function TransactionsListPage() {
         </p>
       )}
       {erro && <p role="alert">{erro}</p>}
+      {erroExportacao && <p role="alert">{erroExportacao}</p>}
 
       {/* Tres vazios diferentes: o mes que a tela abre sem movimento, o recorte que o
           usuario montou sem resultado, e o caixa que nunca teve lancamento. */}
