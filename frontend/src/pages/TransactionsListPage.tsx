@@ -265,11 +265,13 @@ export function TransactionsListPage() {
       const url = URL.createObjectURL(arquivo);
       const link = document.createElement('a');
       link.href = url;
-      link.download = 'lancamentos.csv';
+      // O periodo no nome evita que duas exportacoes seguidas virem lancamentos(1).csv.
+      link.download = `lancamentos-${filtros.dataInicio}-a-${filtros.dataFim}.csv`;
       document.body.appendChild(link);
       link.click();
       link.remove();
-      URL.revokeObjectURL(url);
+      // Revogar no mesmo instante do clique pode cancelar o download em alguns navegadores.
+      window.setTimeout(() => URL.revokeObjectURL(url), 0);
     } catch (error) {
       setErroExportacao(
         error instanceof ApiError ? error.message : 'Não foi possível exportar os lançamentos.',

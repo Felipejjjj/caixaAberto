@@ -1,7 +1,7 @@
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { TransactionsListPage } from '../src/pages/TransactionsListPage';
 import { hojeISO, mesAtual, primeiroDiaDoMesAtual } from '../src/lib/data';
@@ -287,5 +287,96 @@ describe('TransactionsListPage', () => {
     renderizar();
 
     expect(await screen.findByRole('alert')).toHaveTextContent('Erro interno do servidor');
+  });
+  // US31: o CSV sai do mesmo recorte que a tela mostra.
+  describe('exportação CSV (US31)', () => {
+    // A rota do CSV vem antes de /lancamentos, porque o stub casa a primeira rota contida na URL.
+    const COM_CSV = {
+      '/lancamentos/export.csv': { body: 'Data;Descricao' },
+      ...LISTAGEM,
+    };
+
+    function prepararDownload() {
+      const baixados: string[] = [];
+      URL.createObjectURL = vi.fn(() => 'blob:csv');
+      URL.revokeObjectURL = vi.fn();
+      vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (
+        this: HTMLAnchorElement,
+      ) {
+        baixados.push(this.download);
+      });
+      return baixados;
+    }
+
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    it('exporta com os filtros da tela e sem a paginação', async () => {
+      autenticar();
+      const api = stubApi(COM_CSV);
+      const baixados = prepararDownload();
+      const usuario = userEvent.setup();
+
+      renderizar();
+
+      await screen.findByRole('option', { name: 'Mensalidade' });
+      await usuario.selectOptions(screen.getByLabelText('Tipo'), 'ENTRADA');
+      await usuario.selectOptions(screen.getByLabelText('Categoria'), '1');
+      await usuario.click(screen.getByRole('button', { name: 'Exportar CSV' }));
+
+      await vi.waitFor(() => expect(baixados).toHaveLength(1));
+      const [chamada] = api.chamadasPara('/lancamentos/export.csv');
+      const query = new URL(chamada!.url, 'http://teste').searchParams;
+      expect(Object.fromEntries(query)).toEqual({
+        dataInicio: primeiroDiaDoMesAtual(),
+        dataFim: hojeISO(),
+        tipo: 'ENTRADA',
+        categoriaId: '1',
+      });
+      expect(baixados[0]).toBe(`lancamentos-${primeiroDiaDoMesAtual()}-a-${hojeISO()}.csv`);
+    });
+
+    it('pede o período antes de exportar o histórico inteiro', async () => {
+      autenticar();
+      const api = stubApi({ '/lancamentos/export.csv': { body: '' }, ...SEM_RESULTADO });
+      const usuario = userEvent.setup();
+
+      renderizar();
+
+      await usuario.click(await screen.findByRole('button', { name: 'Ver todo o histórico' }));
+      await usuario.click(screen.getByRole('button', { name: 'Exportar CSV' }));
+
+      expect(screen.getByRole('alert')).toHaveTextContent(
+        'Selecione uma data inicial e uma data final para exportar.',
+      );
+      expect(api.chamadasPara('/lancamentos/export.csv')).toHaveLength(0);
+    });
+
+    it('mostra o erro da API quando a exportação falha', async () => {
+      autenticar();
+      stubApi({
+        '/lancamentos/export.csv': { status: 500, body: { erro: 'Erro ao exportar' } },
+        ...LISTAGEM,
+      });
+      const usuario = userEvent.setup();
+
+      renderizar();
+
+      await usuario.click(await screen.findByRole('button', { name: 'Exportar CSV' }));
+
+      expect(await screen.findByRole('alert')).toHaveTextContent('Erro ao exportar');
+    });
+
+    it('não oferece a exportação para CONSULTOR', async () => {
+      autenticar('CONSULTOR');
+      stubApi(LISTAGEM);
+
+      renderizar();
+
+      await screen.findByRole('region', { name: 'Lançamentos' });
+
+      expect(screen.queryByRole('button', { name: 'Exportar CSV' })).not.toBeInTheDocument();
+    });
   });
 });
